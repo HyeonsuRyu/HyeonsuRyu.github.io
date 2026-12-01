@@ -211,4 +211,5 @@ Uvicorn은 pipelining을 **실용적으로** 지원합니다.
 - **Shutdown**: 진행 중인 응답과 background task가 끝날 때까지 기다립니다(timeout 내).
 
 ## 참고문헌
-> 원문: [Server Behavior - Uvicorn](https://uvicorn.dev/server-behavior/)
+- [Server Behavior - Uvicorn](https://uvicorn.dev/server-behavior/)
+- James F. Kurose, Keith W. Ross, *컴퓨터 네트워킹: 하향식 접근*, 제8판
