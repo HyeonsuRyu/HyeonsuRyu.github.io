@@ -108,32 +108,37 @@ client는 request body를 업로드하기 전에 서버의 확인을 받으려�
 
 ---
 
-## 6. `--limit-concurrency` vs `--backlog`: 흔한 오해
+### `--limit-concurrency` vs `--backlog`
 
-> **오해:** `--limit-concurrency`로 거절된 요청이 `--backlog`에 쌓였다가 나중에 처리된다.
-> **사실:** 두 옵션은 **서로 다른 계층**에서 동작하며 상호작용하지 않습니다.
+쉽게 오해하기 쉬운 내용
+> `--limit-concurrency`로 거절된 요청이 `--backlog`에 쌓였다가 나중에 처리된다.  
 
-### `--limit-concurrency`: application-level gate
+[위 문단](#읽기를-일시-중지하면-Buffer가-비워지지-않는-것이-아닌가요?)에서, 데이터는 2 단계를 거친다고 설명했습니다. `--limit-concurrency`와 `--backlog` 옵션은 각각의 단계에 적용되는 제한입니다. 즉 두 옵션은 다른 계층에서 동작하며 직접적으로 상호작용하지 않습니다.
 
-- request header를 모두 받은 시점에 open connection 수 또는 진행 중인 request/response task 수가 limit에 도달했는지 검사합니다.
+#### `--limit-concurrency`: application-level gate
+
+`--limit-concurrency`는 connection이 accept된 이후 HTTP request header를 모두 수신한 시점에 적용되는 제한입니다. 자세한 작동 방식은 다음과 같습니다. 
+
+- request header를 모두 받은 시점에 open connection 수 또는 진행 중인 request/response task의 count가 limit에 도달했는지 검사합니다.
+- 두 count에는 현재 요청을 처리하는 connection/task도 포함됩니다. 또한 idle 상태의 keep-alive connection도 open connection 수에 포함됩니다.  
 - 도달했다면 **즉시 `503`** 으로 응답합니다. queue에 넣거나 자리가 날 때까지 기다리지 않습니다.
-- 두 카운트 모두 **현재 요청을 처리하는 connection을 포함**합니다. 그래서 값이 `N`이면 다른 동시 요청은 최대 `N - 1`개만 허용되고, 값이 `1`이면 **모든 요청이 거절**됩니다.
-- **idle keep-alive connection도 budget을 소비**합니다. 실제로 처리 중인 요청이 적어도 open connection 수가 limit에 닿으면 거절됩니다.
 - 검사는 connection이 accept된 *뒤에* 실행되므로, connection 자체의 accept를 막지는 않습니다. 그건 `--backlog`의 역할입니다.
 
-### `--backlog`: OS-level socket setting
+#### `--backlog`: OS-level socket setting
+
+`--backlog`은 소켓 단계에서 부터 제한되는 옵션입니다. 자세한 작동 방식은 아래와 같습니다.  
 
 - kernel의 **accept queue** 크기를 제한합니다. TCP handshake는 끝났지만 worker가 아직 `accept()`하지 않은 connection들이 여기에 있습니다.
 - Uvicorn은 새 connection을 적극적으로 accept하기 때문에, 평소에는 이 queue가 거의 비어 있고 설정 효과도 잘 드러나지 않습니다.
-- 큰 burst가 오거나 event loop가 block되어 accept보다 connection 유입이 빠를 때만 영향이 있습니다.
+- 요청이 크게 몰려 accept보다 connection 유입이 빠를 때만 영향이 있습니다.
 - queue가 가득 차면 kernel이 새 연결 시도를 받지 않고, client는 `503`이 아니라 **connection failure나 timeout**을 보게 됩니다(TCP는 보통 재시도합니다).
 - `--backlog`는 worker가 최종적으로 처리할 connection 수를 제한하지 않고, **accept되지 않은 채 동시에 대기할 수 있는 수**만 제한합니다.
 
-### 예시
+#### 예시
 
 느린 애플리케이션에서 `--limit-concurrency 5`를 설정하고 동시 요청이 한꺼번에 몰리면, limit을 넘은 요청은 **거의 즉시 `503`** 을 받습니다. backlog에 보관됐다가 나중에 처리되지 않습니다.
 
-👉 초과 부하를 **queueing**하고 싶다면 Uvicorn 앞에 **reverse proxy(예: nginx)** 를 두거나 **worker를 늘려 scale out**해야 합니다.
+초과 부하를 **queueing**하고 싶다면 Uvicorn 앞에 **reverse proxy(예: nginx)** 를 두거나 **worker를 늘려 scale out**해야 합니다.
 
 ```
 [Client] ──TCP handshake──▶ [Kernel accept queue]  ← --backlog (OS 계층)
@@ -150,7 +155,7 @@ client는 request body를 업로드하기 전에 서버의 확인을 받으려�
 
 ---
 
-## 7. Server Errors
+## 6. Server Errors
 
 server error는 `error` log level로 기록됩니다.  
 모든 logging은 기본적으로 `stdout`으로 출력됩니다.
@@ -170,7 +175,7 @@ Uvicorn은 ASGI 애플리케이션이 올바른 순서로 메시지를 보내는
 
 ---
 
-## 8. Graceful Process Shutdown
+## 7. Graceful Process Shutdown
 
 graceful shutdown은 에러가 발생한 경우 서버를 통제된 방식으로 종료하는 것을 의미합니다. graceful shutdown은 특히 **재시작 구간**에서 중요합니다. 이때 필요한 단계는 다음과 같습니다.
 
@@ -183,7 +188,7 @@ Uvicorn은 connection을 제대로 마무리하고 모든 task가 끝나도록 s
 
 ---
 
-## 9. HTTP Pipelining
+## 8. HTTP Pipelining
 
 ![HTTP1.1_pipelining](/assets/images/http1.1_pipelining.png)
 
